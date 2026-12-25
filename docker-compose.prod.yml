@@ -1,0 +1,103 @@
+# 生产部署：MySQL + Redis + Spring Boot + Nuxt（SSR/ISR）
+# 服务器上执行：docker compose -f docker-compose.prod.yml up -d --build
+name: yunexpress-cn
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: yunexpress-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME:-yunexpress_web}
+      MYSQL_USER: ${DB_USER:-yunexpress}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=128M
+      - --performance-schema=OFF
+      - --max-connections=80
+      - --skip-log-bin
+    volumes:
+      - yunexpress_mysql_data:/var/lib/mysql
+    mem_limit: 512m
+    logging: &default-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    container_name: yunexpress-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 96m
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    image: yunexpress-backend:latest
+    container_name: yunexpress-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-yunexpress_web}
+      DB_USER: ${DB_USER:-yunexpress}
+      DB_PASSWORD: ${DB_PASSWORD}
+      TZ: Asia/Shanghai
+      JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Shanghai
+    mem_limit: 448m
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health | grep -q UP"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NUXT_API_BASE: http://backend:8080
+    image: yunexpress-frontend:latest
+    container_name: yunexpress-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      NUXT_API_BASE: http://backend:8080
+      NUXT_REDIS_URL: redis://redis:6379
+      NUXT_REVALIDATE_TOKEN: ${REVALIDATE_TOKEN}
+      NUXT_CACHE_DIR: /data/cache
+      TZ: Asia/Shanghai
+    volumes:
+      # 本地文件缓存卷（未配置 Redis 时的回退存储）
+      - yunexpress_isr_cache:/data/cache
+    ports:
+      - "${WEB_PORT:-80}:3000"
+    mem_limit: 384m
+    logging: *default-logging
+
+volumes:
+  yunexpress_mysql_data:
+  yunexpress_isr_cache:

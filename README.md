@@ -4,7 +4,7 @@
 
 - 前端：Nuxt 4（Vue 3 + TypeScript）+ Tailwind CSS 4 + SCSS 变量 + Swiper，自托管 ISR（SWR 语义）
 - 后端：Spring Boot 3.5 + Java 21 + JdbcTemplate + Flyway + MySQL 8
-- 部署：Docker Compose（MySQL + Redis + backend + frontend）
+- 部署：Docker Compose（MySQL + backend + frontend）
 
 ## 页面清单
 
@@ -54,8 +54,9 @@ yunexpress-cn/
 ├── scripts/
 │   ├── gen-seed.mjs                 # 生成 V2 初始化 SQL（含约 2000 字/篇的 24 篇模拟文章）
 │   └── data/                        # 抓取的原始配置 JSON（轮播、合作伙伴、新闻标题）
-├── docker-compose.dev.yml           # 本地开发：MySQL + Redis
+├── docker-compose.dev.yml           # 本地开发：MySQL
 ├── docker-compose.prod.yml          # 生产：全套容器
+├── Jenkinsfile                      # 与 OrderCenter 相同的构建/部署流水线
 ├── .env.example / .env.prod.example
 └── README.md
 ```
@@ -80,7 +81,7 @@ yunexpress-cn/
 ## 本地开发
 
 ```bash
-# 1. 启动 MySQL(13306) + Redis(16379)，避免与本机已有的 3306/6379 冲突
+# 1. 启动 MySQL(13306)，避免与本机已有的 3306 冲突
 cp .env.example .env
 docker compose -f docker-compose.dev.yml up -d
 
@@ -105,7 +106,7 @@ Nuxt 官方在 Vercel/Netlify 上有平台级 ISR；自托管 node-server 下本
 - 未命中：SSR 渲染并回写缓存，响应头 `x-isr-cache: MISS`
 - 命中且未过期：直接返回缓存 HTML，`x-isr-cache: HIT`
 - 已过期：先返回旧页面（`x-isr-cache: STALE`），后台异步重新渲染并回写
-- 缓存存储：配置了 `NUXT_REDIS_URL` 用 Redis（多实例共享），否则用文件卷 `/data/cache`
+- 缓存存储：文件系统目录（容器内 `/data/cache`，对应 Docker 卷 `yunexpress_isr_cache`；本地默认 `./.data/cache`）。缓存目录在构建时写入 Nitro 配置（`NUXT_CACHE_DIR`）
 
 ```bash
 curl -sI http://127.0.0.1:3000/about-us | grep -i x-isr      # MISS → HIT
@@ -116,15 +117,43 @@ curl -X POST -H 'Content-Type: application/json' -H 'x-revalidate-token: yunexpr
 
 ## 生产部署（4 核 4G 服务器）
 
+部署方式与 OrderCenter 保持一致：代码推送到 Git 仓库，服务器上拉取代码后用 Docker Compose 构建并启动。
+
+- 仓库目录：`/root/yunexpress-cn`
+- 编排文件：`docker-compose.prod.yml`（服务：mysql / backend / frontend；容器名 `yunexpress-cn-*`）
+- 环境变量：服务器上保存 `.env.prod`（不进 Git），模板见 `.env.prod.example`
+- 对外端口：`WEB_PORT` 默认 **3000**（服务器 80 已被 order-center-frontend 占用，8080 被 order-center-backend 占用，3306 被 order-center-mysql 占用，本项目都不使用）
+- 内存上限：mysql 384M、backend 416M（JVM -Xmx256m）、frontend 320M
+- ISR 缓存目录 `/data/cache` 挂载卷 `yunexpress_cn_isr_cache`；MySQL 数据挂载卷 `yunexpress_cn_mysql_data`
+
+首次在服务器上准备：
+
 ```bash
+git clone <仓库地址> /root/yunexpress-cn
+cd /root/yunexpress-cn
 cp .env.prod.example .env.prod    # 修改所有 CHANGE_ME
-docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+chmod 600 .env.prod
+sudo docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build backend frontend
 ```
 
-- 访问：`http://服务器IP:${WEB_PORT}`（默认 80）
-- 容器内存限制：mysql 512M、backend 448M（JVM -Xmx320m）、frontend 384M、redis 96M
-- 建议在服务器上开启 2G swap；若在服务器上构建吃紧，可在本地 `docker save` 镜像后上传
-- 启动后 `docker compose -f docker-compose.prod.yml ps` 等 backend 健康后访问首页
+日常发布（与 OrderCenter 相同的 Jenkinsfile 流水线，SSH 凭据 `tencent-cloud-ssh`，目标 `106.53.67.252`），或手工执行：
+
+```bash
+cd /root/yunexpress-cn
+git pull --ff-only origin master
+sudo docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build backend frontend
+sudo docker compose -f docker-compose.prod.yml --env-file .env.prod ps
+```
+
+部署后验证：
+
+```bash
+curl -sI http://127.0.0.1:3000/ | head -3
+curl -sI http://127.0.0.1:3000/esg | grep -i x-isr      # 第一次 MISS
+curl -sI http://127.0.0.1:3000/esg | grep -i x-isr      # 第二次 HIT
+```
+
+云服务器安全组需放行 TCP 3000，浏览器访问 `http://服务器IP:3000`。
 
 ## 说明
 

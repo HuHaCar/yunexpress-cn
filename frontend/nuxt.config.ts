@@ -1,7 +1,6 @@
 import tailwindcss from '@tailwindcss/vite'
 
-// 运行时缓存：配置了 NUXT_REDIS_URL 时用 Redis 共享 ISR 缓存，否则用本地文件系统
-const redisUrl = process.env.NUXT_REDIS_URL
+// ISR 缓存存储：使用文件系统（Docker 中挂载到 /data/cache 卷）；base 在构建时写入 Nitro 配置
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-01-01',
@@ -19,19 +18,14 @@ export default defineNuxtConfig({
     }
   },
   nitro: {
-    storage: redisUrl
-      ? { cache: { driver: 'redis', url: redisUrl } }
-      : { cache: { driver: 'fs', base: process.env.NUXT_CACHE_DIR || './.data/cache' } }
+    storage: {
+      cache: { driver: 'fs', base: process.env.NUXT_CACHE_DIR || './.data/cache' }
+    }
   },
   routeRules: {
-    // 内容页启用 ISR：缓存 HTML，过期后后台重新生成
-    '/': { isr: 300 },
-    '/our-solutions/**': { isr: 3600 },
-    '/yun-ecosystem/**': { isr: 3600 },
-    '/about-us': { isr: 3600 },
-    '/esg': { isr: 3600 },
-    '/newsroom/**': { isr: 600 },
-    // 静态资源长缓存
+    // 说明：ISR 缓存由 server/middleware/01.isr.ts 自托管实现（规则见 server/utils/isr.ts），
+    // 这里不再写 routeRules.isr —— 否则 Nuxt 会把页面数据抽成外部 _payload.json，
+    // 旧 HTML 配新 payload 会导致水合不一致；不写则 payload 内联在 HTML 里，缓存的是同一份快照。
     '/assets/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } }
   },
   app: {

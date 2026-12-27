@@ -1,12 +1,31 @@
-node_modules/
-.nuxt/
-.output/
-.data/
-dist/
-target/
-.env
-.env.prod
+# Java / Maven
+backend/target/
+*.class
 *.log
-.DS_Store
+
+# Node / Nuxt
+frontend/node_modules/
+frontend/.nuxt/
+frontend/.output/
+frontend/.data/
+frontend/dist/
+*.local
+
+# Environment
+.env
+frontend/.env
+.env.prod
+
+# IDE
 .idea/
 .vscode/
+*.iml
+*.ipr
+*.iws
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Misc
+coverage/
